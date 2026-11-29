@@ -121,12 +121,12 @@ if [ -f "$LEDS" ] && ! grep -q "rockchip,fmx1-pro" "$LEDS"; then
   echo "board.d 01_leds entry added"
 fi
 
-# --- 5. Rootfs overlay (fmx-update online-update tooling) ----------------------
+# --- 5. Rootfs overlay (fmx-update + default zh_cn locale) --------------------
 if [ -d "$DEV_DIR/files" ]; then
   mkdir -p files
   cp -rf "$DEV_DIR/files/." files/
-  chmod +x files/usr/bin/fmx-update files/etc/uci-defaults/99-fmx1-update 2>/dev/null || true
-  echo "rootfs overlay installed (fmx-update)"
+  chmod +x files/usr/bin/* files/etc/uci-defaults/* 2>/dev/null || true
+  echo "rootfs overlay installed (fmx-update + zh_cn defaults)"
 fi
 
 echo "FMX1 Pro device applied OK"

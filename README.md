@@ -1,32 +1,40 @@
 # iStoreOS for FMX1 Pro (RK3399)
 
-Native-style device port of **iStoreOS** to the **FMX1 Pro** board
-(RK3399, 4GB LPDDR3, 32GB eMMC, 1x GbE), following the official build flow:
+Native-style device port of **iStoreOS** to the **FMX1 Pro** board (Board A:
+RK3399, 4GB LPDDR3, 32GB eMMC, 1x GbE + USB 3.0), verified on real hardware:
 
 - Source: official [istoreos/istoreos](https://github.com/istoreos/istoreos),
   branch `istoreos-24.10` (the actively maintained stable branch).
-- Build config: the official rockchip armv8 config published on the
-  koolcenter CDN (`easepi-r1` baseline: `config.buildinfo` + `feeds.conf`),
-  with all pre-enabled devices turned off and only FMX1 Pro enabled.
-- Device bring-up is the standard OpenWrt one, implemented in
-  `device/apply-device.sh`:
+- Build config: official rockchip armv8 config published on the koolcenter CDN
+  (`easepi-r1` baseline: `config.buildinfo` + `feeds.conf`), switched to
+  single-device `rockchip_fmx1-pro` with full Chinese iStoreOS UI
+  (`quickstart` dashboard/network wizard, `luci-mod-admin-full`, DiskMan,
+  ttyd, Argon, iStore) and `kmod-usb-net-rtl8152` (USB 2.5G NIC) verified in
+  final `.config`.
+- Device bring-up (`device/apply-device.sh`):
   - `Device/rockchip_fmx1-pro` definition appended to
-    `target/linux/rockchip/image/armv8.mk` (istoreos style: DTS in
-    `target/linux/rockchip/dts/`, FIT kernel image).
-  - Board DTS `device/rk3399-fmx1-pro.dts`, derived from the board's own
-    Armbian DTB (`rk3399-fmx1-pro.dtb` from ophub kernel 6.18.63 — the exact
-    kernel in the board's Armbian image), decompiled and with node labels
-    restored from its `__symbols__` table. It round-trips to a byte-identical
-    DTB size (83,675 bytes).
-  - U-Boot: `fmx1-pro-rk3399` target registered in
-    `package/boot/uboot-rockchip/Makefile`; defconfig +
-    `rk3399-fmx1-pro-u-boot.dtsi` (standard `rk3399-u-boot.dtsi` +
-    Samsung LPDDR3 4GB @1866 SDRAM parameters used by this board).
+    `target/linux/rockchip/image/armv8.mk`.
+  - Board DTS `device/rk3399-fmx1-pro.dts`: derived from the board's Armbian
+    DTB, with `compatible = "rockchip,fmx1-pro"` and the upstream USB 3.0 bug
+    fixed (`u2phy0_otg`/`u2phy1_otg` set to `status = "okay"`, bogus
+    `host-otg` and `extcon` removed — tested at 2500Mb/s Full Duplex on USB
+    3.0 with Realtek RTL8156B/BG).
+  - Board defaults: `02_network` sets onboard `eth0` as LAN (DHCP
+    bypass-router mode), `01_leds` maps `r88:green:led`, and `98-fmx1-lang`
+    defaults LuCI to Simplified Chinese (`zh_cn`).
+- Bootloader & boot partition (`device/repack-booti.py` + `device/bootloader/`):
+  - Mainline open-source U-Boot TPL + LZMA FIT `bootm` did not boot on real
+    FMX1 Pro hardware. The CI repack step replaces the boot stages with the
+    hardware-verified three-stage Rockchip DDR v1.25 bootloader
+    (`idbloader.img` @ sector 64, `uboot.img` @ sector 16384, `trust.img` @
+    sector 24576) and converts Partition 1 into a 64 MB FAT32 `/boot`
+    partition booting uncompressed ARM64 `Image` + `fmx1-pro.dtb` via `booti`.
 
 ## Build
 
 Actions → **Build iStoreOS for FMX1 Pro** → Run workflow.
-The firmware is attached to the run as an artifact and published as a Release.
+The repacked, ready-to-flash firmware is attached as an artifact and published
+as a Release.
 
 ## Online update (device pulls from this repo)
 
@@ -37,45 +45,60 @@ servers:
   (version + asset URL + sha256) on the `main` branch.
 - The firmware ships with `/usr/bin/fmx-update`. Run it in the device
   terminal: it reads the manifest, downloads the image, verifies the
-  sha256, checks the board name, and runs `sysupgrade` keeping your config.
-  `fmx-update check` only checks; a cron job checks every Monday 04:00 and
-  leaves a note in `/tmp/fmx1-update-available`.
+  sha256, checks the board name (`rockchip,fmx1-pro`), and runs `sysupgrade`
+  keeping your config. `fmx-update check` only checks; a cron job checks
+  every Monday 04:00 and leaves a note in `/tmp/fmx1-update-available`.
 - The official iStoreOS **opkg feeds stay official** on purpose, and this
   repo does not host a package feed. Userspace apps and LuCI plugins from
-  the official feeds install fine. Kernel modules (kmod-*) are *expected*
-  to be compatible because the kernel config follows the official baseline,
-  but vermagic equality with any given official release is **not
-  guaranteed**: the build tracks the moving `istoreos-24.10` branch and
-  adjusts `.config` (e.g. it adds `kmod-usb-net-rtl8152` built into the
-  firmware), so a kmod whose vermagic differs will be refused by opkg.
-  Anything kernel-related that matters should be compiled into the
-  firmware instead of installed later.
+  the official feeds install fine. Kernel modules (`kmod-*`) are not
+  guaranteed to match upstream vermagic (the build tracks moving
+  `istoreos-24.10` and customizes `.config`); anything kernel-related that
+  matters should be compiled into the firmware.
 
 ## Flash
 
-1. Write `istoreos-rockchip-armv8-rockchip_fmx1-pro-squashfs-sysupgrade.img.gz`
-   to a TF card (balenaEtcher / Rufus / `dd`), boot the board from TF first.
-2. Default login: `root` / `password`. The single NIC is LAN
-   (bypass-router mode): plug it into your main router and find its IP there.
-3. Once verified, install to eMMC from the iStoreOS UI/terminal.
+### Option 1: Flash directly to eMMC with `rkdeveloptool` (verified)
 
-## Known limitations / what needs on-device validation
+Decompress the `.img.gz` first, enter MaskROM mode, then run one by one:
 
-- The DTS was extracted from a 6.18.63 Armbian kernel while iStoreOS 24.10
-  builds Linux 6.6. Cross-version DT reuse can hit driver property drift;
-  first boot must verify: onboard GbE, USB 3.0, eMMC/TF, thermal/cpufreq.
-- The onboard Wi-Fi/Bluetooth almost certainly does **not** work: the DTS
-  keeps the Rockchip BSP-style nodes (`wireless-wlan`, `bluetooth-platdata`,
-  `fiq-debugger`) that mainline 6.6 drivers do not bind. Irrelevant for a
-  wired bypass router.
-- U-Boot reuses the same DTS. The labels referenced by
-  `rk3399-u-boot.dtsi` (`dmc`, `cru`, `dfi`, ...) are all present exactly
-  once, and its `&dmc` block supplies the `reg` the decompiled node lacks,
-  so the DTB is expected to build; SPL memory init with the Samsung
-  LPDDR3 4GB @1866 parameters can still only be proven on real hardware.
-- Board name is `rockchip,fmx1-pro` everywhere by construction: DTS root
-  `compatible`, the device definition's `SUPPORTED_DEVICES`, and the board
-  check in `fmx-update` all use exactly that string.
+```bash
+gunzip -k istoreos-rockchip-armv8-rockchip_fmx1-pro-squashfs-sysupgrade.img.gz
+rkdeveloptool db rk3399_loader_v1.27.126.bin
+rkdeveloptool wl 0 istoreos-rockchip-armv8-rockchip_fmx1-pro-squashfs-sysupgrade.img
+rkdeveloptool rd
+```
+
+### Option 2: Boot from TF card
+
+Write the image to a TF card with balenaEtcher / Rufus / `dd` (note: RK3399
+BootROM prefers eMMC over TF if eMMC already contains a bootloader).
+
+### First login & USB 2.5G NIC
+
+1. Plug onboard `eth0` into your router and find the device IP in your
+   router's DHCP client list (iStoreOS 6.6 kernel does **not** include HDMI
+   display drivers, so a blank monitor is normal).
+2. Open `http://<device-ip>/` in a browser (default `root` / `password`, or
+   set password on first login).
+3. To manage via a USB 2.5G NIC (`eth1`, plugged into the blue USB 3.0 port)
+   while keeping onboard `eth0` as a fallback management port:
+   ```sh
+   uci add_list network.@device[0].ports='eth1'
+   uci commit network
+   /etc/init.d/network reload
+   ```
+   Then move the Ethernet cable from `eth0` to the USB 2.5G NIC.
+
+## Hardware validation status
+
+Verified on FMX1 Pro (Board A):
+- Boots from eMMC with verified bootloader + `booti` (`/rom` SquashFS,
+  `/overlay` ext4, `/boot` FAT32 all mount cleanly).
+- Onboard Gigabit Ethernet (`eth0`, RTL8211E) works out of the box.
+- USB 3.0 + Realtek RTL8156B/BG USB 2.5G NIC (`eth1`) runs at 2500Mb/s Full
+  Duplex.
+- Onboard Wi-Fi/Bluetooth (`wireless-wlan` / `bluetooth-platdata`) is not
+  expected to work under mainline Linux 6.6; HDMI has no console output.
 
 Unofficial port for personal use; firmware comes from the official iStoreOS
-source tree, only the device definition is added here.
+source tree with FMX1 Pro device bring-up and verified boot repacking added.

@@ -574,7 +574,6 @@
 		resets = <0x08 0x125>;
 		reset-names = "usb3-otg";
 		status = "okay";
-		extcon = <0x31>;
 		phandle = <0xd9>;
 
 		usbdrd_dwc3_0: usb@fe800000 {
@@ -1992,7 +1991,6 @@
 			#clock-cells = <0x00>;
 			clock-output-names = "clk_usbphy0_480m";
 			status = "okay";
-			extcon = <0x31>;
 			phandle = <0x2d>;
 
 			u2phy0_host: host-port {
@@ -2008,13 +2006,8 @@
 				#phy-cells = <0x00>;
 				interrupts = <0x00 0x67 0x04 0x00 0x00 0x68 0x04 0x00 0x00 0x6a 0x04 0x00>;
 				interrupt-names = "otg-bvalid\0otg-id\0linestate";
-				status = "disabled";
-				phandle = <0x32>;
-			};
-
-			u2phy0_otg_port: host-otg {
 				status = "okay";
-				phandle = <0x117>;
+				phandle = <0x32>;
 			};
 		};
 
@@ -2041,13 +2034,8 @@
 				#phy-cells = <0x00>;
 				interrupts = <0x00 0x6c 0x04 0x00 0x00 0x6d 0x04 0x00 0x00 0x6f 0x04 0x00>;
 				interrupt-names = "otg-bvalid\0otg-id\0linestate";
-				status = "disabled";
-				phandle = <0x34>;
-			};
-
-			u2phy1_otg_port: host-otg {
 				status = "okay";
-				phandle = <0x118>;
+				phandle = <0x34>;
 			};
 		};
 
@@ -2086,7 +2074,6 @@
 		reset-names = "uphy\0uphy-pipe\0uphy-tcphy";
 		rockchip,grf = <0x1c>;
 		status = "okay";
-		extcon = <0x31>;
 		phandle = <0x119>;
 
 		tcphy0_dp: dp-port {
@@ -4006,11 +3993,9 @@
 		u2phy0 = "/syscon@ff770000/usb2phy@e450";
 		u2phy0_host = "/syscon@ff770000/usb2phy@e450/host-port";
 		u2phy0_otg = "/syscon@ff770000/usb2phy@e450/otg-port";
-		u2phy0_otg_port = "/syscon@ff770000/usb2phy@e450/host-otg";
 		u2phy1 = "/syscon@ff770000/usb2phy@e460";
 		u2phy1_host = "/syscon@ff770000/usb2phy@e460/host-port";
 		u2phy1_otg = "/syscon@ff770000/usb2phy@e460/otg-port";
-		u2phy1_otg_port = "/syscon@ff770000/usb2phy@e460/host-otg";
 		emmc_phy = "/syscon@ff770000/phy@f780";
 		pcie_phy = "/syscon@ff770000/pcie-phy";
 		tcphy0 = "/phy@ff7c0000";

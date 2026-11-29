@@ -2,7 +2,8 @@ name: Build iStoreOS for FMX1 Pro
 
 # Native-style port: official istoreos/istoreos source (branch istoreos-24.10)
 # + official rockchip armv8 build config from the koolcenter CDN, with a single
-# device added (FMX1 Pro, RK3399) whose DTS comes from the board's Armbian DTB.
+# device added (FMX1 Pro, RK3399) and repacked with the hardware-verified
+# three-stage Rockchip bootloader + uncompressed booti boot partition.
 
 on:
   workflow_dispatch:
@@ -28,14 +29,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ack antlr3 asciidoc autoconf automake autopoint \
             binutils bison build-essential bzip2 ccache clang cmake cpio curl \
-            device-tree-compiler fastjar flex gawk gettext gcc-multilib g++-multilib \
-            git gperf haveged help2man intltool libc6-dev-i386 libelf-dev libfuse-dev \
-            libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev \
-            libncurses5-dev libncursesw5-dev libperl-dev libpython3-dev \
-            libreadline-dev libssl-dev libtool llvm lrzsz libnsl-dev ninja-build \
-            p7zip p7zip-full patch pkgconf python3 python3-pyelftools \
-            python3-setuptools qemu-utils rsync scons squashfs-tools subversion \
-            swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
+            device-tree-compiler dosfstools fastjar flex gawk gettext gcc-multilib \
+            g++-multilib git gperf haveged help2man intltool libc6-dev-i386 \
+            libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses5-dev libncursesw5-dev libperl-dev \
+            libpython3-dev libreadline-dev libssl-dev libtool llvm lrzsz \
+            libnsl-dev mtools ninja-build p7zip p7zip-full patch pkgconf python3 \
+            python3-pyelftools python3-setuptools qemu-utils rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim \
+            wget xmlto xxd zlib1g-dev zstd
 
       - name: Clone official iStoreOS source
         run: |
@@ -62,32 +64,73 @@ jobs:
           mixkey: 'istoreos-24.10-armv8-fmx1pro'
           prefix: ${{ github.workspace }}/openwrt
 
-      - name: Use official build config (easepi-r1 baseline), FMX1 Pro only
+      - name: Update and install feeds (official easepi-r1 feeds.conf)
         run: |
           cd openwrt
           wget -O feeds.conf \
             "https://fw0.koolcenter.com/iStoreOS/easepi-r1/feeds.conf"
-          wget -O .config \
-            "https://fw0.koolcenter.com/iStoreOS/easepi-r1/config.buildinfo"
-          # Turn off every pre-enabled rockchip device, enable only FMX1 Pro.
-          sed -i -E 's/^(CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_[A-Za-z0-9_.-]+)=y$/# \1 is not set/' .config
-          grep -q "CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_rockchip_fmx1-pro" .config || \
-            echo "CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_rockchip_fmx1-pro=y" >> .config
-          # USB 2.5G NIC support (Realtek RTL8156B/BG dongles, r8152 driver)
-          echo "CONFIG_PACKAGE_kmod-usb-net-rtl8152=y" >> .config
-          grep "fmx1-pro" .config
-
-      - name: Update and install feeds
-        run: |
-          cd openwrt
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+      - name: Use official build config (easepi-r1 baseline), FMX1 Pro only
+        run: |
+          cd openwrt
+          wget -O .config \
+            "https://fw0.koolcenter.com/iStoreOS/easepi-r1/config.buildinfo"
+          # Switch from multi-profile / all-profiles to single-device FMX1 Pro.
+          sed -i -E \
+            -e '/^CONFIG_TARGET_MULTI_PROFILE=/d' \
+            -e '/^CONFIG_TARGET_ALL_PROFILES=/d' \
+            -e '/^(# )?CONFIG_TARGET_DEVICE_rockchip_armv8_DEVICE_/d' \
+            .config
+          cat >> .config <<'EOF'
+          CONFIG_TARGET_rockchip_armv8_DEVICE_rockchip_fmx1-pro=y
+          # Full iStoreOS UI + Simplified Chinese + dashboard/wizard + common tools
+          CONFIG_LUCI_LANG_zh_Hans=y
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-mod-admin-full=y
+          CONFIG_PACKAGE_luci-mod-status=y
+          CONFIG_PACKAGE_luci-mod-system=y
+          CONFIG_PACKAGE_luci-mod-network=y
+          CONFIG_PACKAGE_luci-i18n-base-zh-cn=y
+          CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-i18n-firewall-zh-cn=y
+          CONFIG_PACKAGE_luci-app-package-manager=y
+          CONFIG_PACKAGE_luci-i18n-package-manager-zh-cn=y
+          CONFIG_PACKAGE_luci-app-store=y
+          CONFIG_PACKAGE_quickstart=y
+          CONFIG_PACKAGE_luci-app-quickstart=y
+          CONFIG_PACKAGE_luci-i18n-quickstart-zh-cn=y
+          CONFIG_PACKAGE_luci-app-diskman=y
+          CONFIG_PACKAGE_luci-i18n-diskman-zh-cn=y
+          CONFIG_PACKAGE_luci-app-ttyd=y
+          CONFIG_PACKAGE_luci-i18n-ttyd-zh-cn=y
+          CONFIG_PACKAGE_luci-app-argon-config=y
+          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          # USB 2.5G NIC support (Realtek RTL8156B/BG dongles, r8152 driver)
+          CONFIG_PACKAGE_kmod-usb-net-rtl8152=y
+          EOF
+          grep "fmx1-pro" .config
 
       - name: Defconfig and download sources
         run: |
           cd openwrt
           make defconfig
-          grep "DEVICE_rockchip_fmx1-pro" .config || (echo "::error::fmx1-pro not in final .config" && exit 1)
+          # Fail fast before the long compile if target or core iStoreOS UI packages were dropped.
+          for sym in \
+            CONFIG_TARGET_rockchip_armv8_DEVICE_rockchip_fmx1-pro=y \
+            CONFIG_PACKAGE_luci=y \
+            CONFIG_PACKAGE_luci-mod-admin-full=y \
+            CONFIG_PACKAGE_luci-mod-status=y \
+            CONFIG_PACKAGE_luci-mod-system=y \
+            CONFIG_PACKAGE_luci-mod-network=y \
+            CONFIG_PACKAGE_quickstart=y \
+            CONFIG_PACKAGE_luci-app-quickstart=y \
+            CONFIG_PACKAGE_luci-i18n-base-zh-cn=y \
+            CONFIG_PACKAGE_luci-i18n-quickstart-zh-cn=y \
+            CONFIG_PACKAGE_kmod-usb-net-rtl8152=y; do
+            grep -qx "$sym" .config || (echo "::error::missing $sym in final .config" && exit 1)
+          done
           make download -j8
           find dl -size -1024c -exec ls -l {} \; -exec rm -f {} \; || true
 
@@ -96,12 +139,14 @@ jobs:
           cd openwrt
           make -j$(nproc) || make -j1 V=s
 
-      - name: Collect firmware
+      - name: Collect and repack firmware (verified bootloader + booti)
         run: |
           mkdir -p firmware
           find openwrt/bin/targets/rockchip/armv8 -name "*fmx1-pro*" -exec cp -v {} firmware/ \;
+          IMG_PATH="$(ls firmware/*fmx1-pro-squashfs-sysupgrade.img.gz | head -n 1)"
+          [ -n "$IMG_PATH" ] || (echo "::error::no fmx1-pro sysupgrade image produced" && exit 1)
+          python3 "$GITHUB_WORKSPACE/device/repack-booti.py" "$IMG_PATH" "$IMG_PATH"
           ls -la firmware/
-          ls firmware/ | grep -q "sysupgrade" || (echo "::error::no fmx1-pro sysupgrade image produced" && exit 1)
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
@@ -117,12 +162,18 @@ jobs:
           name: iStoreOS 24.10 for FMX1 Pro (${{ steps.stamp.outputs.stamp }})
           body: |
             iStoreOS (istoreos-24.10, official source + official easepi-r1 config baseline)
-            with the FMX1 Pro (RK3399) device added. Board DTS derived from the
-            board's Armbian DTB (rk3399-fmx1-pro.dtb, kernel 6.18.63).
+            for FMX1 Pro (RK3399, Board A).
 
-            Default: root / password. Single NIC = LAN (bypass-router mode).
-            Flash the squashfs sysupgrade image to a TF card first and test-boot
-            before installing to eMMC.
+            - Verified on real hardware: three-stage Rockchip DDR v1.25 bootloader
+              (`idbloader` + `uboot.img` + `trust.img`) + FAT32 `/boot` (`booti`
+              uncompressed Linux 6.6 `Image` + fixed `fmx1-pro.dtb`).
+            - USB 3.0 fixed (`u2phy0_otg`/`u2phy1_otg` enabled), tested at 2500Mb/s
+              Full Duplex with Realtek RTL8156B/BG (`r8152`).
+            - Full Chinese iStoreOS UI included (`quickstart` dashboard/wizard,
+              `luci-mod-admin-full`, DiskMan, ttyd, iStore).
+            - Default: `root` / `password` (or set on first login). Single NIC `eth0`
+              is LAN (DHCP bypass-router mode); HDMI has no output in iStoreOS 6.6
+              kernel (manage via web/SSH).
           files: firmware/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
